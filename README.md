@@ -52,7 +52,7 @@ and `PLUMBER_REDIS_PASSWORD` (`openssl rand -hex 16`), then pick a profile:
 |---|---|---|
 | `letsencrypt,internal-db` | `le` | Let's Encrypt + bundled Postgres |
 | `custom-certs,internal-db` | (empty) | Your certificates in `.docker/traefik/certs/plumber_fullchain.pem` and `plumber_privkey.pem` + bundled Postgres |
-| `letsencrypt` or `custom-certs` | as above | External Postgres: set `PLUMBER_DB_HOST` and friends in `.env` |
+| `letsencrypt` or `custom-certs` | as above | External Postgres, which must be PostgreSQL 15 or later: set `PLUMBER_DB_HOST` and friends in `.env` |
 
 Private CA for GitLab: drop the `.pem`/`.crt` files in `.docker/ca-certificates/` and run
 `./scripts/ca-bundle.sh` (both containers trust them).
@@ -122,6 +122,7 @@ helm upgrade --install plumber plumber-platform/plumber-platform -n plumber --cr
 See [`charts/plumber-platform/README.md`](charts/plumber-platform/README.md) for the minimal
 values (one ingress host serves both apps), the secrets, the bundled or external Postgres and
 Redis, the private CA options and the first-run bootstrap (manual command or the post-install Job).
+An external PostgreSQL must be version 15 or later.
 A copy of the Plumber CI/CD component on your GitLab is refreshed the same way as on Compose:
 `./scripts/component-update.sh` from a clone of this repository (see above).
 
