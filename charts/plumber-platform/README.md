@@ -25,7 +25,7 @@ ingress:
   tls:
     enabled: true
 postgresql:
-  deploy: true                             # or point custom.host at your own instance
+  deploy: true                             # or point custom.host at your own instance (PostgreSQL 15 or later)
   global:
     postgresql:
       auth:
