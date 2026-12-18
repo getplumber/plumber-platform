@@ -2,6 +2,35 @@ apiVersion: v1
 entries:
   plumber-platform:
   - apiVersion: v2
+    appVersion: 2.18.0
+    created: "2026-12-18T08:32:58.159961829Z"
+    description: Helm chart for the Plumber Platform (v2 line). The v1 chart is `plumber`.
+    digest: 4af264f8a981c8c9b55bb0d0e943d26114d7808367391f1c9d7b05b5bc822d57
+    home: https://github.com/getplumber/plumber-platform/
+    keywords:
+    - plumber
+    - ci-cd
+    - security
+    - compliance
+    maintainers:
+    - email: bertrand@devpro.fr
+      name: devpro
+    - email: slongo@klanik.com
+      name: gemini-jtff
+    - email: thomas@getplumber.io
+      name: thomasboni
+    - email: thibaud@getplumber.io
+      name: Totara-thib
+    - email: joseph.moukarzel@jmclarity.com
+      name: Joseph94m
+    name: plumber-platform
+    sources:
+    - https://github.com/getplumber/plumber-platform
+    type: application
+    urls:
+    - https://github.com/getplumber/plumber-platform/releases/download/v2.18.0/plumber-platform-2.18.0.tgz
+    version: 2.18.0
+  - apiVersion: v2
     appVersion: 2.17.0
     created: "2026-12-08T17:52:40.797325361Z"
     description: Helm chart for the Plumber Platform (v2 line). The v1 chart is `plumber`.
@@ -552,4 +581,4 @@ entries:
     urls:
     - https://github.com/getplumber/plumber-platform/releases/download/v2.0.0/plumber-platform-2.0.0.tgz
     version: 2.0.0
-generated: "2026-12-08T17:52:40.795925038Z"
+generated: "2026-12-18T08:32:58.158736949Z"
