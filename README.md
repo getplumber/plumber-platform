@@ -11,7 +11,7 @@ This is the **v2** line: images `docker.io/getplumber/platform-backend` and
 `plumber-platform`. The previous product line (v1) lives in the separate repo
 [`github.com/getplumber/platform`](https://github.com/getplumber/platform): its Helm chart
 `plumber`, its Compose install and its installer are unchanged there. The two lines are not
-compatible and do not share a database; there is no automated migration.
+compatible and do not share a database (see [Legacy v1](#legacy-v1) for what can be carried over).
 
 ## Docker Compose
 
@@ -111,6 +111,28 @@ Every release pins both images to one version. Upgrades are sequential and addit
 migrates the database on boot); rolling back is checking out the previous release tag
 (`git checkout vX.Y.Z`) and `docker compose up -d`. Never downgrade the database by hand.
 
+### Coming from v1: carry your dismissed issues
+
+Issues you dismissed in Plumber v1 (accepted risks, false positives) can be dismissed again in v2
+without redoing it by hand. The first command reads your v1 database (read only) into a file, the
+second finds the same issues in v2 and dismisses them:
+
+```bash
+./scripts/v1-dismissals.sh export          # v1 database -> ./v1-config.json (asks where v1 is)
+./scripts/v1-dismissals.sh apply           # dry run: prints the counts, writes dismissals-report.md
+./scripts/v1-dismissals.sh apply --apply   # dismisses the matched issues in v2
+```
+
+Run the export while v1 is still running and keep the file: the second command can then be run as
+often as needed, including after v1 is gone. An issue exists in v2 only after its project has run
+Plumber, so run `apply --apply` again as your projects come onto v2 (exit code 4 means some
+dismissals are still waiting). `./scripts/v1-dismissals.sh --help` lists the options.
+
+The export file is readable by you only. It holds your v1 configuration and, for each dismissed
+issue, what identifies it, the GitLab username of who dismissed it, when, and the reason they
+typed; never the value of a CI/CD variable. The command that reads it ships with the Plumber
+releases after v2.18.0: on an older install, update first.
+
 ## Kubernetes (Helm)
 
 ```bash
@@ -136,7 +158,9 @@ chart; `latest.json` is what installs poll for the update banner. `releases/` ho
 The previous product line (v1) lives in the separate repo
 [`github.com/getplumber/platform`](https://github.com/getplumber/platform): its Helm chart
 `plumber`, its Compose install and its installer are unchanged there. The two lines are not
-compatible and do not share a database; there is no automated migration.
+compatible and do not share a database, and analysis history is not migrated. Your
+configuration and your dismissed issues can be carried over: see
+[Coming from v1](#coming-from-v1-carry-your-dismissed-issues).
 
 ## Contributions
 

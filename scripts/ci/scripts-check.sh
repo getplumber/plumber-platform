@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Syntax + shellcheck for every operator script, then behavioral checks for the
-# two scripts with logic worth testing without a running stack:
+# scripts with logic worth testing without a running stack, among them
 # scripts/ca-bundle.sh and scripts/preflight.sh --post.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -80,4 +80,72 @@ if command -v setsid >/dev/null 2>&1; then
   if env -u GITLAB_URL -u PLUMBER_COMPONENT_PROJECT setsid -w bash scripts/component-update.sh --dry-run --gitlab-url https://gitlab.example.com </dev/null >/dev/null 2>&1; then echo "FAIL: a missing value without a terminal must fail"; exit 1; fi
 fi
 echo "  ok   component-update.sh"
+
+# v1-dismissals.sh: the argument contract of both modes, with no database and no network.
+# The v1migrate binary and docker are stand-ins written here.
+expect_exit() { # expect_exit <code> <what> <command...>
+  local want="$1" what="$2" got=0
+  shift 2
+  "$@" >/dev/null 2>&1 || got=$?
+  [ "$got" = "$want" ] || { echo "FAIL: ${what} should exit ${want}, got ${got}"; exit 1; }
+}
+expect_exit 2 "v1-dismissals.sh --help" bash scripts/v1-dismissals.sh --help
+expect_exit 2 "an unknown mode" bash scripts/v1-dismissals.sh bogus
+expect_exit 2 "an unknown export option" bash scripts/v1-dismissals.sh export --bogus
+expect_exit 2 "export with both sources" env -u V1_DATABASE_URL bash scripts/v1-dismissals.sh export --database-url postgres://u:p@127.0.0.1:1/db --compose-dir "$WORK"
+expect_exit 2 "export with V1_DATABASE_URL and --compose-dir" env V1_DATABASE_URL=postgres://u:p@127.0.0.1:1/db bash scripts/v1-dismissals.sh export --compose-dir "$WORK"
+
+# export through --compose-dir: the query is fed on stdin, the file lands with mode 600
+mkdir "$WORK/fakebin"
+cat > "$WORK/fakebin/docker" <<'EOF'
+#!/bin/bash
+echo "$*" > "$FAKE_DOCKER_LOG"
+grep -q 'export_version' || exit 1
+echo '{"export_version":2,"dismissed_issues":[{},{}],"open_issues":[{}]}'
+EOF
+chmod +x "$WORK/fakebin/docker"
+OUT=$(env -u V1_DATABASE_URL FAKE_DOCKER_LOG="$WORK/docker.log" PATH="$WORK/fakebin:$PATH" bash scripts/v1-dismissals.sh export --compose-dir "$WORK" --out "$WORK/v1-config.json" 2>&1) || { echo "FAIL: export through --compose-dir should exit 0"; echo "$OUT"; exit 1; }
+grep -q "^compose --project-directory $WORK exec -T postgres psql -U jobs -d jobs --no-psqlrc -tAq -v ON_ERROR_STOP=1$" "$WORK/docker.log" || { echo "FAIL: unexpected docker command"; cat "$WORK/docker.log"; exit 1; }
+[ "$(stat -c '%a' "$WORK/v1-config.json" 2>/dev/null || stat -f '%Lp' "$WORK/v1-config.json")" = 600 ] || { echo "FAIL: the export should be mode 600"; exit 1; }
+if command -v jq >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+  grep -q "^exported: 2 dismissed issue(s), 1 open issue(s), export version 2$" <<<"$OUT" || { echo "FAIL: the export should print its counts"; echo "$OUT"; exit 1; }
+fi
+# an export that is not a version 2 document is refused and leaves nothing behind
+cat > "$WORK/fakebin/docker" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+echo '{"export_version":1}'
+EOF
+expect_exit 1 "an export of version 1" env -u V1_DATABASE_URL PATH="$WORK/fakebin:$PATH" bash scripts/v1-dismissals.sh export --compose-dir "$WORK" --out "$WORK/old.json"
+[ -z "$(find "$WORK" -maxdepth 1 \( -name 'old.json' -o -name '.v1-config.*' \))" ] || { echo "FAIL: a refused export must leave no file"; exit 1; }
+
+# apply: a dry run passes --in and --v2 and no --apply; the session travels in the
+# environment, never on the argument list; the binary's exit code 4 is passed through
+cat > "$WORK/fakebin/v1migrate" <<'EOF'
+#!/bin/bash
+echo "args: $*"
+[ -n "${PLUMBER_SESSION:-}" ] && echo "session: set"
+exit 4
+EOF
+chmod +x "$WORK/fakebin/v1migrate"
+STATUS=0
+OUT=$(PLUMBER_SESSION=s3cr3t-session bash scripts/v1-dismissals.sh apply --bin "$WORK/fakebin/v1migrate" --in "$WORK/v1-config.json" --v2 https://v2.example.com/api/v1 2>&1) || STATUS=$?
+[ "$STATUS" = 4 ] || { echo "FAIL: apply should pass the binary's exit code 4 through, got $STATUS"; echo "$OUT"; exit 1; }
+grep -q "^args: dismissals --in $WORK/v1-config.json --v2 https://v2.example.com/api/v1$" <<<"$OUT" || { echo "FAIL: a dry run should pass --in and --v2 and nothing else"; echo "$OUT"; exit 1; }
+grep -q "^session: set$" <<<"$OUT" || { echo "FAIL: the binary should get PLUMBER_SESSION"; echo "$OUT"; exit 1; }
+! grep -q "s3cr3t-session" <<<"$OUT" || { echo "FAIL: the session must never be printed or passed as an argument"; exit 1; }
+# --apply and --report are passed on; --v2 defaults to the DOMAIN_NAME of .env
+STATUS=0
+OUT=$(PLUMBER_SESSION=s3cr3t-session bash scripts/v1-dismissals.sh apply --bin "$WORK/fakebin/v1migrate" --in "$WORK/v1-config.json" --report "$WORK/report.md" --apply 2>&1) || STATUS=$?
+[ "$STATUS" = 4 ] || { echo "FAIL: apply --apply should exit 4, got $STATUS"; echo "$OUT"; exit 1; }
+grep -q "^args: dismissals --in $WORK/v1-config.json --v2 https://plumber.example.com/api/v1 --report $WORK/report.md --apply$" <<<"$OUT" || { echo "FAIL: --apply, --report and the default --v2 should be passed"; echo "$OUT"; exit 1; }
+! grep -q "s3cr3t-session" <<<"$OUT" || { echo "FAIL: the session must never be printed or passed as an argument"; exit 1; }
+expect_exit 1 "apply with a missing export file" env PLUMBER_SESSION=s bash scripts/v1-dismissals.sh apply --bin "$WORK/fakebin/v1migrate" --in "$WORK/absent.json" --v2 https://v2.example.com/api/v1
+expect_exit 2 "an unknown apply option" env PLUMBER_SESSION=s bash scripts/v1-dismissals.sh apply --session s
+# with no terminal to ask on, a missing source or session is an error, not a hang
+if command -v setsid >/dev/null 2>&1; then
+  expect_exit 2 "export with no source and no terminal" env -u V1_DATABASE_URL setsid -w bash scripts/v1-dismissals.sh export </dev/null
+  expect_exit 2 "apply with no session and no terminal" env -u PLUMBER_SESSION setsid -w bash scripts/v1-dismissals.sh apply --bin "$WORK/fakebin/v1migrate" --in "$WORK/v1-config.json" --v2 https://v2.example.com/api/v1 </dev/null
+fi
+echo "  ok   v1-dismissals.sh"
 echo "scripts-check: all good"
