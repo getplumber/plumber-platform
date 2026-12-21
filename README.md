@@ -18,6 +18,17 @@ compatible and do not share a database; there is no automated migration.
 Requirements: a Linux host with Docker (Compose plugin 2.20+), git, openssl, ports 80 and 443
 free, a DNS record for your domain, and a GitLab instance (17.7+ recommended).
 
+Outbound access from the host (HTTPS). The installer checks each one and says what a missing
+one costs; only the image registry is required:
+
+| Host | Needed for |
+|---|---|
+| `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` | pulling the images (the Docker daemon, not the shell), unless you pull from [your own registry](#private-registry-or-mirror) |
+| `github.com` | cloning this repository and `./scripts/update.sh` |
+| `raw.githubusercontent.com` | the one-line `curl` install below and the daily update check (`PLUMBER_UPDATE_CHECK_URL="off"` disables it) |
+| `gitlab.com` | only the optional copy of the Plumber component: it is cloned from `https://gitlab.com/getplumber/plumber.git` |
+| your GitLab instance | always |
+
 ### Quick start
 
 ```bash
@@ -27,10 +38,19 @@ curl -fsSL https://raw.githubusercontent.com/getplumber/plumber-platform/main/in
 Choose **Production**. The installer checks prerequisites, asks for the domain, the GitLab URL,
 the connection scope (whole instance or one root group), the GitLab OAuth application (it prints
 the exact redirect URI, `https://<domain>/api/v1/auth/callback`, and the link to create it), the
-an optional copy of the Plumber CI/CD component into your GitLab (published to its CI/CD catalog,
-see below), the TLS method (Let's Encrypt or your own certificates), an optional private CA and
-the database (bundled or external). It generates the secrets, writes `.env`, starts the stack and
-configures the GitLab connection. Then open `https://<domain>` and sign in with GitLab as a Plumber Admin (a
+TLS method (Let's Encrypt or your own certificates), an optional private CA, the database
+(bundled or external) and an optional copy of the Plumber CI/CD component into your GitLab
+(published to its CI/CD catalog, see below). It pulls the images before the first question, so a
+blocked registry is found before anything is written. With your own certificates it waits for
+the two files and checks them (a matching pair, valid for the domain) before anything starts;
+the component group and token are checked as soon as they are typed. It generates the secrets,
+writes `.env`, starts the stack and configures the GitLab connection.
+
+If it stops part-way (an image that cannot be pulled, a failed start, a GitLab connection or a
+component that did not go through), it prints where the install stands and the exact commands
+that are left. `./install.sh --resume` continues from there: it keeps `.env` and its secrets and
+asks again only for what is never stored (the OAuth application, the connection scope and the
+tokens). Without `--resume`, an existing `.env` is never touched. Then open `https://<domain>` and sign in with GitLab as a Plumber Admin (a
 GitLab instance Admin, or at least Maintainer of the root group for a group connection) to finish
 the setup: the GitLab access token, SMTP and the licence are set in Settings.
 
@@ -55,7 +75,11 @@ and `PLUMBER_REDIS_PASSWORD` (`openssl rand -hex 16`), then pick a profile:
 | `letsencrypt` or `custom-certs` | as above | External Postgres, which must be PostgreSQL 15 or later: set `PLUMBER_DB_HOST` and friends in `.env` |
 
 Private CA for GitLab: drop the `.pem`/`.crt` files in `.docker/ca-certificates/` and run
-`./scripts/ca-bundle.sh` (both containers trust them).
+`./scripts/ca-bundle.sh` (both containers trust them). Run it again whenever a CA file is added
+or changed later, then `docker compose up -d --force-recreate backend frontend`.
+
+With your own certificates, `./scripts/preflight.sh --tls <domain>` checks the two files on their
+own: both parse, the key matches the certificate, the certificate covers the domain.
 
 ```bash
 ./scripts/preflight.sh
@@ -74,12 +98,60 @@ docker compose exec -T -e PLUMBER_BOOTSTRAP_CLIENT_SECRET \
 Use `-scope group -root-group <path>` to scope to one root group.
 The command refuses an already-configured instance, so it is safe to retry on a fresh install.
 
+### Private registry or mirror
+
+On a host that cannot pull from Docker Hub, the stack pulls from your own registry through a
+Compose override file. `compose.yml` is not changed.
+
+1. Copy the images to your registry, from a machine that reaches Docker Hub and your registry
+   (a clone of this repository at the release you install):
+
+   ```bash
+   ./scripts/list-images.sh                                        # the list
+   ./scripts/list-images.sh --registry registry.example.com | sh   # pull, tag, push each one
+   ```
+
+   An image keeps its path: `docker.io/getplumber/platform-backend:vX.Y.Z` becomes
+   `registry.example.com/getplumber/platform-backend:vX.Y.Z`, and `redis:8.4` becomes
+   `registry.example.com/library/redis:8.4`. A pull-through cache of Docker Hub (Harbor proxy
+   project, Artifactory remote, Nexus proxy) serves that same layout and needs no copy: skip
+   this step and give its prefix as the registry (`registry.example.com/dockerhub`).
+
+2. On the Plumber host, write the override (`docker login` first if the registry needs it):
+
+   ```bash
+   ./scripts/list-images.sh --registry registry.example.com --write-override
+   ```
+
+   It writes `compose.registry.yml`, which sets `image:` for every service (git-ignored).
+
+3. Tell Compose to read it. The installer does it when the variable is in its environment:
+
+   ```bash
+   COMPOSE_FILE=compose.yml:compose.registry.yml ./install.sh
+   ```
+
+   It writes `COMPOSE_FILE='compose.yml:compose.registry.yml'` to `.env`; on a manual install add
+   that line yourself. Compose reads it from `.env` for every command, typed by hand or run by
+   the scripts. `docker compose config --images` shows what will be pulled.
+
+To update: run step 1 again from a clone at the new release, then `./scripts/update.sh` on the
+host. It writes the override again after pulling the repository, because the two Plumber image
+tags change with each release.
+
+`scripts/backup.sh` and `scripts/restore.sh` run `postgres:<version>` with `docker run`, outside
+Compose. Give the host that name once:
+`docker pull registry.example.com/library/postgres:18 && docker tag registry.example.com/library/postgres:18 postgres:18`.
+
+For the local stack, use `--local` in step 2 and `COMPOSE_FILE=compose.local.yml:compose.registry.yml`.
+
 ### Plumber component in your GitLab
 
 Pipelines include the Plumber CI/CD component from `gitlab.com/getplumber/plumber`. When your
 GitLab cannot reach gitlab.com (or you want a copy you control), the installer offers to copy it.
 The same step runs on its own, on any Plumber install (Compose, Helm or other), from a clone of
-this repository:
+this repository. Despite its name, `component-update.sh` is also what creates the copy the first
+time:
 
 ```bash
 ./scripts/component-update.sh --gitlab-url https://gitlab.example.com --project my-group/plumber
