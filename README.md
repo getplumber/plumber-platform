@@ -50,7 +50,16 @@ If it stops part-way (an image that cannot be pulled, a failed start, a GitLab c
 component that did not go through), it prints where the install stands and the exact commands
 that are left. `./install.sh --resume` continues from there: it keeps `.env` and its secrets and
 asks again only for what is never stored (the OAuth application, the connection scope and the
-tokens). Without `--resume`, an existing `.env` is never touched. Then open `https://<domain>` and sign in with GitLab as a Plumber Admin (a
+tokens), plus the GitLab URL, which it shows and lets you correct in `.env`. Without `--resume`,
+an existing `.env` is never touched.
+
+The GitLab URL is checked when it is typed: `<url>/api/v4/version` must answer the way a GitLab
+does (HTTP 401 with JSON), with your private CA when you give one. Anything else is shown and
+the URL is asked again; you can continue without the check when the host cannot reach GitLab but
+the containers can.
+
+`./install.sh --no-ports` skips the check that ports 80 and 443 (3000 for a local install) are
+free, for a host where a Compose override named in `COMPOSE_FILE` remaps them. Then open `https://<domain>` and sign in with GitLab as a Plumber Admin (a
 GitLab instance Admin, or at least Maintainer of the root group for a group connection) to finish
 the setup: the GitLab access token, SMTP and the licence are set in Settings.
 
