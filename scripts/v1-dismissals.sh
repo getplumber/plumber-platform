@@ -18,8 +18,9 @@
 # Run it while v1 is still running and keep the file. The file holds your v1 configuration
 # and, for each dismissed issue, what identifies it, the GitLab username of who dismissed it,
 # when, and the reason they typed. It never holds the value of a CI/CD variable.
-# On a host you share with other users, prefer V1_DATABASE_URL or --compose-dir: a URL given
-# with --database-url, password included, shows in the process list while the export runs.
+# On a host you share with other users, use --compose-dir: a database URL, password included,
+# shows in the process list while the export runs, whether it comes from the option or from
+# V1_DATABASE_URL (psql takes it as an argument).
 #
 # apply: shows what would be dismissed in v2 and writes a report. Nothing is written to v2
 # unless --apply is given. An issue exists in v2 only after its project has run Plumber, so
@@ -53,7 +54,7 @@ EXPORT_SQL="${SCRIPT_DIR}/v1-export.sql"
 RELEASES_URL="https://github.com/getplumber/plumber-platform/releases/download"
 
 usage() {
-    sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
