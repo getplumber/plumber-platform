@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Syntax + shellcheck for every operator script, then behavioral checks for the
-# two scripts with logic worth testing without a running stack:
-# scripts/ca-bundle.sh and scripts/preflight.sh --post.
+# scripts with logic worth testing without a running stack: scripts/ca-bundle.sh,
+# scripts/preflight.sh (--post, --tls, the outbound checks of --pre),
+# scripts/list-images.sh and the two component scripts. install.sh itself is run
+# by scripts/ci/install-check.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -52,6 +54,65 @@ sed -i "s|^PLUMBER_TOKEN_ENCRYPTION_KEY=.*|PLUMBER_TOKEN_ENCRYPTION_KEY=\"$(prin
 if PLUMBER_PREFLIGHT_OFFLINE=1 bash scripts/preflight.sh --post >/dev/null; then echo "FAIL: preflight accepted a 32-char key"; exit 1; fi
 echo "  ok   preflight.sh --post"
 
+# preflight --tls: the pair must parse, match, and cover the domain
+CERTS=.docker/traefik/certs
+mkcert() { openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$1" -addext "subjectAltName=DNS:$1,DNS:*.wild.example.com" -keyout "$CERTS/plumber_privkey.pem" -out "$CERTS/plumber_fullchain.pem" >/dev/null 2>&1; }
+rm -f "$CERTS"/*.pem
+if OUT=$(bash scripts/preflight.sh --tls plumber.example.com); then echo "FAIL: --tls must fail when the files are missing"; exit 1; fi
+grep -q "Missing: $CERTS/plumber_fullchain.pem" <<<"$OUT" && grep -q "Missing: $CERTS/plumber_privkey.pem" <<<"$OUT" || { echo "FAIL: --tls should name each missing file"; echo "$OUT"; exit 1; }
+mkcert plumber.example.com
+bash scripts/preflight.sh --tls plumber.example.com >/dev/null || { echo "FAIL: --tls should pass a matching pair for its domain"; exit 1; }
+bash scripts/preflight.sh --tls app.wild.example.com >/dev/null || { echo "FAIL: --tls should accept a wildcard name"; exit 1; }
+if OUT=$(bash scripts/preflight.sh --tls other.example.com); then echo "FAIL: --tls accepted a certificate for another name"; exit 1; fi
+grep -q "does not cover other.example.com" <<<"$OUT" || { echo "FAIL: --tls should say the certificate does not cover the domain"; echo "$OUT"; exit 1; }
+# an EC pair passes too; the key of another pair does not
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=plumber.example.com" -addext "subjectAltName=DNS:plumber.example.com" -keyout "$CERTS/plumber_privkey.pem" -out "$CERTS/plumber_fullchain.pem" >/dev/null 2>&1
+bash scripts/preflight.sh --tls plumber.example.com >/dev/null || { echo "FAIL: --tls should pass an EC pair"; exit 1; }
+openssl genrsa -out "$CERTS/plumber_privkey.pem" 2048 >/dev/null 2>&1
+if OUT=$(bash scripts/preflight.sh --tls plumber.example.com); then echo "FAIL: --tls accepted a key that is not the certificate's"; exit 1; fi
+grep -q "does not match the certificate" <<<"$OUT" || { echo "FAIL: --tls should say the key does not match"; echo "$OUT"; exit 1; }
+# a passphrase-protected key is refused with its reason, never prompted for
+mkcert plumber.example.com
+openssl pkey -in "$CERTS/plumber_privkey.pem" -aes256 -passout pass:secret -out "$CERTS/enc.pem" 2>/dev/null && mv "$CERTS/enc.pem" "$CERTS/plumber_privkey.pem"
+if OUT=$(bash scripts/preflight.sh --tls plumber.example.com </dev/null); then echo "FAIL: --tls accepted an encrypted key"; exit 1; fi
+grep -q "without" <<<"$OUT" || grep -q "unencrypted" <<<"$OUT" || { echo "FAIL: --tls should say the key must be unencrypted"; echo "$OUT"; exit 1; }
+# the post-config checks run the same checks under the custom-certs profile
+mkcert other.example.com
+sed -i 's|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES="custom-certs,internal-db"|' .env
+if PLUMBER_PREFLIGHT_OFFLINE=1 bash scripts/preflight.sh --post >/dev/null; then echo "FAIL: --post accepted a certificate for another domain"; exit 1; fi
+rm -f "$CERTS"/*.pem
+sed -i 's|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES="letsencrypt,internal-db"|' .env
+echo "  ok   preflight.sh --tls"
+
+# preflight --pre: an unreachable host is a warning, never a failure, unless the step that
+# needs it was asked for. A dead proxy makes every host unreachable; docker and the ports
+# are not this check's subject, so only the outbound lines are read.
+OUT=$(HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 bash scripts/preflight.sh --pre --no-ports 2>&1 || true)
+grep -q "!.*Docker Hub is not reachable through HTTPS_PROXY" <<<"$OUT" || { echo "FAIL: an unreachable registry should be a warning"; echo "$OUT"; exit 1; }
+grep -q "registry-1.docker.io, auth.docker.io and production.cloudflare.docker.com" <<<"$OUT" || { echo "FAIL: the registry hint should name the hosts to open"; exit 1; }
+grep -q "!.*gitlab.com is not reachable" <<<"$OUT" || { echo "FAIL: gitlab.com unreachable should be a warning by default"; echo "$OUT"; exit 1; }
+grep -q "✗.*github\|✗.*Docker Hub\|✗.*gitlab.com" <<<"$OUT" && { echo "FAIL: no outbound host may fail an install that does not need it"; echo "$OUT"; exit 1; }
+OUT=$(HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 bash scripts/preflight.sh --pre --no-ports --component 2>&1 || true)
+grep -q "✗.*gitlab.com is not reachable" <<<"$OUT" || { echo "FAIL: --component should make gitlab.com required"; echo "$OUT"; exit 1; }
+OUT=$(PLUMBER_PREFLIGHT_OFFLINE=1 bash scripts/preflight.sh --pre --no-ports 2>&1 || true)
+grep -q "reachable" <<<"$OUT" && { echo "FAIL: PLUMBER_PREFLIGHT_OFFLINE should skip the outbound checks"; exit 1; }
+echo "  ok   preflight.sh --pre outbound checks"
+
+# list-images.sh: the list, the mirror commands, the override file (compose-check.sh
+# compares them with what Compose itself resolves)
+N=$(bash scripts/list-images.sh | wc -l)
+[ "$N" -ge 5 ] && [ "$(bash scripts/list-images.sh | grep -c '^docker\.io/[a-z]*/')" = "$N" ] || { echo "FAIL: list-images should print fully qualified Docker Hub names"; exit 1; }
+OUT=$(bash scripts/list-images.sh --registry r.example.com/hub/)
+[ "$(grep -c '^docker pull docker\.io/' <<<"$OUT")" = "$N" ] && [ "$(grep -c '^docker push r\.example\.com/hub/[a-z]' <<<"$OUT")" = "$N" ] && [ "$(grep -c '^docker tag docker\.io/[^ ]* r\.example\.com/hub/[a-z]' <<<"$OUT")" = "$N" ] || { echo "FAIL: --registry should print pull, tag and push for each image"; echo "$OUT"; exit 1; }
+grep -q '^docker push r\.example\.com/hub/library/redis:' <<<"$OUT" || { echo "FAIL: a one-word Docker Hub image goes under library/"; exit 1; }
+if bash scripts/list-images.sh --write-override >/dev/null 2>&1; then echo "FAIL: --write-override needs --registry"; exit 1; fi
+bash scripts/list-images.sh --registry r.example.com --write-override >/dev/null
+grep -q '^# Generated by scripts/list-images.sh --registry r.example.com ' compose.registry.yml && grep -q '^    image: r.example.com/getplumber/platform-backend:v' compose.registry.yml || { echo "FAIL: the default override file should be compose.registry.yml, with its registry in the header"; exit 1; }
+bash scripts/list-images.sh --registry r.example.com --local --write-override "$WORK/local.yml" >/dev/null
+grep -q '^  traefik:$' "$WORK/local.yml" && ! grep -q 'traefik-le' "$WORK/local.yml" || { echo "FAIL: --local should list the services of compose.local.yml only"; exit 1; }
+rm -f compose.registry.yml
+echo "  ok   list-images.sh"
+
 # component-mirror.sh: argument contract and the dry run (no network involved)
 OUT=$(bash scripts/component-mirror.sh --dry-run --gitlab-url gitlab.example.com/ --group /acme/) || { echo "FAIL: dry run should exit 0"; exit 1; }
 grep -q "Project:       acme/plumber" <<<"$OUT" || { echo "FAIL: dry run should resolve acme/plumber"; echo "$OUT"; exit 1; }
@@ -59,6 +120,10 @@ grep -q "GitLab:        https://gitlab.example.com$" <<<"$OUT" || { echo "FAIL: 
 grep -q "component_path = acme/plumber" <<<"$OUT" || { echo "FAIL: dry run should print the Settings value"; exit 1; }
 if bash scripts/component-mirror.sh --dry-run --gitlab-url https://gitlab.example.com >/dev/null 2>&1; then echo "FAIL: --group is required"; exit 1; fi
 if env -u PLUMBER_COMPONENT_TOKEN bash scripts/component-mirror.sh --gitlab-url https://gitlab.example.com --group acme >/dev/null 2>&1; then echo "FAIL: a missing token must fail before any network call"; exit 1; fi
+# operator-facing messages point at the wrapper that asks for the token, never at the mirror
+OUT=$(env -u PLUMBER_COMPONENT_TOKEN bash scripts/component-mirror.sh --gitlab-url https://gitlab.example.com --group acme 2>&1 || true)
+grep -q "./scripts/component-update.sh --gitlab-url https://gitlab.example.com --project acme/plumber" <<<"$OUT" || { echo "FAIL: a missing token should point at component-update.sh"; echo "$OUT"; exit 1; }
+if grep -n 'run.*component-mirror\.sh\|PLUMBER_COMPONENT_TOKEN=\.\.\.' scripts/component-mirror.sh | grep -v '^1[0-9]:'; then echo "FAIL: a message still tells the operator to run component-mirror.sh"; exit 1; fi
 if bash scripts/component-mirror.sh --dry-run --gitlab-url https://gitlab.example.com --group acme --bogus >/dev/null 2>&1; then echo "FAIL: unknown options must be rejected"; exit 1; fi
 echo "  ok   component-mirror.sh"
 
