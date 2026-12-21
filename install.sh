@@ -875,8 +875,8 @@ gitlab_api() {
     fi
 }
 # The first occurrence of a key, which in GitLab's answers is the top-level field.
-json_num() { grep -o "\"$1\":[0-9]*" <<<"$2" | head -n 1 | sed 's/^.*://'; }
-json_str() { grep -o "\"$1\":\"[^\"]*\"" <<<"$2" | head -n 1 | sed 's/^"[^"]*":"//; s/"$//'; }
+json_num() { awk -v k="\"$1\":" '{ i = index($0, k); if (!i) exit; s = substr($0, i + length(k)); if (match(s, /^[0-9]+/)) print substr(s, 1, RLENGTH); exit }' <<<"$2"; }
+json_str() { awk -v k="\"$1\":\"" '{ i = index($0, k); if (!i) exit; s = substr($0, i + length(k)); j = index(s, "\""); print substr(s, 1, j - 1); exit }' <<<"$2"; }
 
 # Is the token accepted, does the group exist, can the token's owner create and
 # publish a project in it? The same three questions scripts/component-mirror.sh
@@ -899,7 +899,11 @@ check_component_access() {
     fi
     gitlab_api /user
     if [ "$GL_CODE" != "200" ]; then
-        echo -e "  ${RED}✗${NC} ${GITLAB_URL} does not accept this token (HTTP ${GL_CODE}). It needs the 'api' scope and must not be expired."
+        if [ "$GL_CODE" = "401" ] || [ "$GL_CODE" = "403" ]; then
+            echo -e "  ${RED}✗${NC} ${GITLAB_URL} does not accept this token (HTTP ${GL_CODE}). It needs the 'api' scope and must not be expired."
+        else
+            echo -e "  ${RED}✗${NC} ${GITLAB_URL} did not answer the token check as GitLab does (HTTP ${GL_CODE}). Check the GitLab URL before the token."
+        fi
         return 1
     fi
     local user_id username is_admin=false

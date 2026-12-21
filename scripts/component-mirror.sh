@@ -115,8 +115,8 @@ trap cleanup EXIT
 
 # --- tiny JSON readers: the FIRST occurrence of a key, which in GitLab's answers is the
 # top-level field (nested objects such as namespace or user come later) ---------------------
-json_str() { grep -o "\"$1\":\"[^\"]*\"" <<<"$2" | head -n 1 | sed 's/^"[^"]*":"//; s/"$//'; }
-json_num() { grep -o "\"$1\":[0-9]*" <<<"$2" | head -n 1 | sed 's/^.*://'; }
+json_str() { awk -v k="\"$1\":\"" '{ i = index($0, k); if (!i) exit; s = substr($0, i + length(k)); j = index(s, "\""); print substr(s, 1, j - 1); exit }' <<<"$2"; }
+json_num() { awk -v k="\"$1\":" '{ i = index($0, k); if (!i) exit; s = substr($0, i + length(k)); if (match(s, /^[0-9]+/)) print substr(s, 1, RLENGTH); exit }' <<<"$2"; }
 json_true() { grep -q "\"$1\":true" <<<"$2"; }
 json_false() { grep -q "\"$1\":false" <<<"$2"; }
 urlenc() { printf '%s' "$1" | sed 's|/|%2F|g; s|\.|%2E|g'; }
