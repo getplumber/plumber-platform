@@ -106,8 +106,14 @@ if [ "$WRITE" = true ]; then
         done
     } > "$OVERRIDE"
     echo "Wrote ${OVERRIDE}"
+    # Compose resolves the entries of COMPOSE_FILE from the project directory (this
+    # repository): relative when the file is inside it, absolute otherwise.
+    case "$OVERRIDE" in
+        "$PWD"/*) OVERRIDE_ENTRY="${OVERRIDE#"$PWD"/}" ;;
+        *) OVERRIDE_ENTRY="$OVERRIDE" ;;
+    esac
     echo "Make Compose read it with this line in .env (or export it before ./install.sh):"
-    echo "    COMPOSE_FILE='${BASE}:$(basename "$OVERRIDE")'"
+    echo "    COMPOSE_FILE='${BASE}:${OVERRIDE_ENTRY}'"
     exit 0
 fi
 
