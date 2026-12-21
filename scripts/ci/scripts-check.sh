@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Syntax + shellcheck for every operator script, then behavioral checks for the
-# two scripts with logic worth testing without a running stack:
+# scripts with logic worth testing without a running stack, among them
 # scripts/ca-bundle.sh and scripts/preflight.sh --post.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -134,7 +134,6 @@ OUT=$(PLUMBER_SESSION=s3cr3t-session bash scripts/v1-dismissals.sh apply --bin "
 grep -q "^args: dismissals --in $WORK/v1-config.json --v2 https://v2.example.com/api/v1$" <<<"$OUT" || { echo "FAIL: a dry run should pass --in and --v2 and nothing else"; echo "$OUT"; exit 1; }
 grep -q "^session: set$" <<<"$OUT" || { echo "FAIL: the binary should get PLUMBER_SESSION"; echo "$OUT"; exit 1; }
 ! grep -q "s3cr3t-session" <<<"$OUT" || { echo "FAIL: the session must never be printed or passed as an argument"; exit 1; }
-grep -q "run this command again later" <<<"$OUT" || { echo "FAIL: exit code 4 should be explained"; echo "$OUT"; exit 1; }
 # --apply and --report are passed on; --v2 defaults to the DOMAIN_NAME of .env
 STATUS=0
 OUT=$(PLUMBER_SESSION=s3cr3t-session bash scripts/v1-dismissals.sh apply --bin "$WORK/fakebin/v1migrate" --in "$WORK/v1-config.json" --report "$WORK/report.md" --apply 2>&1) || STATUS=$?

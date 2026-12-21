@@ -11,7 +11,7 @@ This is the **v2** line: images `docker.io/getplumber/platform-backend` and
 `plumber-platform`. The previous product line (v1) lives in the separate repo
 [`github.com/getplumber/platform`](https://github.com/getplumber/platform): its Helm chart
 `plumber`, its Compose install and its installer are unchanged there. The two lines are not
-compatible and do not share a database; there is no automated migration.
+compatible and do not share a database (see [Legacy v1](#legacy-v1) for what can be carried over).
 
 ## Docker Compose
 
@@ -153,7 +153,9 @@ chart; `latest.json` is what installs poll for the update banner. `releases/` ho
 The previous product line (v1) lives in the separate repo
 [`github.com/getplumber/platform`](https://github.com/getplumber/platform): its Helm chart
 `plumber`, its Compose install and its installer are unchanged there. The two lines are not
-compatible and do not share a database; there is no automated migration.
+compatible and do not share a database, and analysis history is not migrated. Your
+configuration and your dismissed issues can be carried over: see
+[Coming from v1](#coming-from-v1-carry-your-dismissed-issues).
 
 ## Contributions
 

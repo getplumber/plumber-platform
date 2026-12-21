@@ -318,10 +318,8 @@ run_apply() {
     local status=0
     PLUMBER_SESSION="$PLUMBER_SESSION" "$BIN" "${args[@]}" || status=$?
     unset PLUMBER_SESSION
-    if [ "$status" -eq 4 ]; then
-        echo ""
-        echo "Some dismissals wait for projects that have not run Plumber yet: run this command again later."
-    fi
+    # Exit code 4 (some dismissals wait for projects that have not run Plumber
+    # yet) is passed through as is: the binary has already said so.
     exit "$status"
 }
 
