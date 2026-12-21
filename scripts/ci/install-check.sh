@@ -44,7 +44,12 @@ case "${1:-}" in
     exec)
         case "$*" in
             *readyz*) [ ! -f "$SHIM/fail-ready" ] ;;
-            *plumber-bootstrap*) echo "secret-in-env=${PLUMBER_BOOTSTRAP_CLIENT_SECRET:+yes}" >> "$SHIM/calls" ;;
+            *plumber-bootstrap*)
+                echo "secret-in-env=${PLUMBER_BOOTSTRAP_CLIENT_SECRET:+yes}" >> "$SHIM/calls"
+                if [ -f "$SHIM/fail-bootstrap" ]; then
+                    echo 'plumber-bootstrap: no GitLab answered at https://gitlab.example.com/api/v4/version' >&2
+                    exit 2
+                fi ;;
         esac ;;
     logs) echo 'backend-1  | {"level":"ERROR","msg":"database migration failed"}' ;;
     ps) ;;
@@ -239,6 +244,17 @@ echo "readiness timeout"
 has "says it did not become ready" "The backend did not become ready in 3 minutes. Its last log lines:"
 has "prints the backend log" "database migration failed"
 has "prints the bootstrap command" "backend plumber-bootstrap -base-url https://gitlab.example.com -client-id app123 -scope instance"
+
+# --- 6a. bootstrap refuses: its own message is shown, the flag is named, never passed ---------
+: > "$SHIM/calls"; rm -f "$SHIM/fail-ready"; touch "$SHIM/fail-bootstrap"
+run "$D" $'y\n1\napp123\ns3cret\nn\ny\n' --resume
+echo "bootstrap refuses"
+[ "$RC" != 0 ] && ok "exits non-zero" || ko "exits non-zero"
+has "the binary's own message is printed" "plumber-bootstrap: no GitLab answered at https://gitlab.example.com/api/v4/version"
+has "the exit code is given" "Bootstrap failed (exit code 2)"
+has "the hint names -skip-url-check" "add -skip-url-check"
+grep -q -- "plumber-bootstrap.*-skip-url-check" "$SHIM/calls" && ko "the flag is never passed by the installer" || ok "the flag is never passed by the installer"
+rm -f "$SHIM/fail-bootstrap"
 
 # --- 6b. a step nobody anticipated fails after .env exists: never without a word ------------
 : > "$SHIM/calls"; rm -f "$SHIM/fail-ready"; echo "not a certificate" > "$D/.docker/ca-certificates/broken.pem"

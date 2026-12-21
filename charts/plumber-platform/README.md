@@ -87,6 +87,13 @@ failed while the Job is still waiting.
 The Job waits for the backend `/readyz` (migrations run on the backend's first boot) and refuses an
 already-configured instance, so it is safe to leave enabled.
 
+Before it writes anything, `plumber-bootstrap` asks `gitlabUrl` for `/api/v4/version` and stops
+unless a GitLab answers, so a mistyped URL fails the Job (and the release: it is a post-install
+hook with no retry) instead of being stored. If the backend cannot reach GitLab at install time
+(the network path is opened later), set `bootstrap.skipUrlCheck: true`: the Job then passes
+`-skip-url-check` and the URL is stored unchecked. It is `false` by default; leave it so whenever
+GitLab is reachable.
+
 ## Operations
 
 - Upgrade: `helm repo update`, then `helm upgrade`. The chart pins both images to its own

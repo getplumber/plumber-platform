@@ -292,6 +292,8 @@ print_bootstrap_commands() {
         echo "  (for one root group instead of the whole instance: -scope group -root-group <path>, with the"
         echo "   group's access token exported as PLUMBER_BOOTSTRAP_TOKEN and passed with a second -e)"
     fi
+    echo "  The command first checks that a GitLab answers at that URL, from the backend container. If the"
+    echo "  backend cannot reach GitLab yet (network opened later) and the URL is right, add -skip-url-check."
 }
 
 print_bootstrap_hint() {
@@ -1344,13 +1346,19 @@ run_bootstrap() {
         export PLUMBER_BOOTSTRAP_TOKEN="$GITLAB_GROUP_TOKEN"
         EXEC_ENV+=(-e PLUMBER_BOOTSTRAP_TOKEN)
     fi
+    # stdout and stderr are left alone on purpose: when plumber-bootstrap refuses (no
+    # GitLab answers at the URL, the instance is already configured, the schema is not
+    # there yet), its own message is the explanation. -skip-url-check is never passed
+    # here: it is the operator's decision, named in the hint below.
+    local BOOT_RC=0
     # shellcheck disable=SC2086
-    if $COMPOSE_CMD exec -T "${EXEC_ENV[@]}" backend plumber-bootstrap "${ARGS[@]}" < /dev/null; then
+    $COMPOSE_CMD exec -T "${EXEC_ENV[@]}" backend plumber-bootstrap "${ARGS[@]}" < /dev/null || BOOT_RC=$?
+    if [ "$BOOT_RC" -eq 0 ]; then
         echo -e "${GREEN}✓${NC} GitLab connection configured"
         BOOTSTRAP_DONE=true
         unset PLUMBER_BOOTSTRAP_CLIENT_SECRET PLUMBER_BOOTSTRAP_TOKEN
     else
-        echo -e "${RED}!${NC} Bootstrap failed (see the message above)."
+        echo -e "${RED}!${NC} Bootstrap failed (exit code ${BOOT_RC}): plumber-bootstrap's own message is just above."
         unset PLUMBER_BOOTSTRAP_CLIENT_SECRET PLUMBER_BOOTSTRAP_TOKEN
         print_bootstrap_hint
         return 1
