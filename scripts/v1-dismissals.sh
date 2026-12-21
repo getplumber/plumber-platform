@@ -15,7 +15,11 @@
 #   --compose-dir DIR    A v1 Docker Compose directory: psql runs inside its postgres container
 #                        (user and database from V1_DB_USER and V1_DB_NAME, default jobs / jobs)
 #   --out FILE           Where to write the export (default: ./v1-config.json)
-# Run it while v1 is still running and keep the file.
+# Run it while v1 is still running and keep the file. The file holds your v1 configuration
+# and, for each dismissed issue, what identifies it, the GitLab username of who dismissed it,
+# when, and the reason they typed. It never holds the value of a CI/CD variable.
+# On a host you share with other users, prefer V1_DATABASE_URL or --compose-dir: a URL given
+# with --database-url, password included, shows in the process list while the export runs.
 #
 # apply: shows what would be dismissed in v2 and writes a report. Nothing is written to v2
 # unless --apply is given. An issue exists in v2 only after its project has run Plumber, so
@@ -23,13 +27,15 @@
 #   --in FILE            The export file (default: ./v1-config.json)
 #   --v2 URL             The v2 API (default: https://DOMAIN_NAME/api/v1, DOMAIN_NAME from .env)
 #   --apply              Dismiss the matched issues in v2
-#   --bin PATH           The v1migrate binary. Default: ./v1migrate, then scripts/v1migrate, then
-#                        the one published with the installed release, downloaded and verified
+#   --bin PATH           The v1migrate binary. Default: scripts/v1migrate if you put one there,
+#                        else the one published with the installed release, downloaded and
+#                        checked against the release's checksum file (releases after v2.18.0)
 #   --report FILE        Where to write the report (default: ./dismissals-report.md)
 # The v2 session is read from PLUMBER_SESSION, else asked for (never an option): log into
 # Plumber as an Org admin and copy the value of the plumber_session cookie.
 #
-# The database URL and the session are used for this run only, never printed, never stored.
+# The database URL and the session are used for this run only, never printed by this script,
+# never stored.
 # Exit codes: 0 done, 1 failed (the reason is printed), 2 usage,
 # 4 some dismissals wait for projects that have not run Plumber yet (run apply again later).
 
@@ -47,7 +53,7 @@ EXPORT_SQL="${SCRIPT_DIR}/v1-export.sql"
 RELEASES_URL="https://github.com/getplumber/plumber-platform/releases/download"
 
 usage() {
-    sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -246,7 +252,7 @@ download_binary() {
         || fail "the checksum of ${base}/${asset} does not match. Nothing was run. Download it again, or pass --bin PATH."
     chmod +x "${TMP_DIR}/${asset}"
     BIN="${TMP_DIR}/${asset}"
-    echo -e "  ${GREEN}✓${NC} Checksum verified"
+    echo -e "  ${GREEN}✓${NC} Download complete (matches the release's checksum file)"
 }
 
 run_apply() {
@@ -278,8 +284,7 @@ run_apply() {
     if [ -n "$opt_bin" ]; then
         [ -f "$opt_bin" ] && [ -x "$opt_bin" ] || fail "--bin is not an executable file: ${opt_bin}"
         BIN="$opt_bin"
-    elif [ -f ./v1migrate ] && [ -x ./v1migrate ]; then
-        BIN="./v1migrate"
+    # Never a binary found in the current directory: it would run with your session.
     elif [ -f "${SCRIPT_DIR}/v1migrate" ] && [ -x "${SCRIPT_DIR}/v1migrate" ]; then
         BIN="${SCRIPT_DIR}/v1migrate"
     fi

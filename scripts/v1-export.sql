@@ -77,14 +77,12 @@ ag AS (
 -- Every issue of a live control of the organization, on an exported project or
 -- on a group. Type 7 never enters this set.
 iss AS (
-  SELECT i.id, i.project_id, i.group_id, i.policy_issue_type_id, i.control_id, i.current_status_id,
+  SELECT i.id, i.project_id, i.group_id, i.policy_issue_type_id, i.current_status_id,
          jsonb_strip_nulls(jsonb_build_object(
            'link', i.data->>'link', 'tag', i.data->>'tag', 'job', i.data->>'job',
            'name', i.data->>'name', 'type', i.data->>'type', 'environment', i.data->>'environment',
            'jobName', i.data->>'jobName',
            'gitlabIncludeLocation', i.data->>'gitlabIncludeLocation',
-           'gitlabIncludeType', i.data->>'gitlabIncludeType',
-           'gitlabIncludeProject', i.data->>'gitlabIncludeProject',
            'ruleName', i.data->>'ruleName', 'role', i.data->>'role')) AS ident,
          -- the latest status that is not Fixed: Dismissed here, on a Fixed issue,
          -- means "dismissed, then no longer detected" (v1 restores Dismissed if
@@ -106,27 +104,26 @@ dis AS (
 dj AS (
   SELECT json_agg(json_build_object(
            'id', d.id, 'project_id', COALESCE(d.project_id, 0), 'group_path', COALESCE(g.path, ''),
-           'issue_type_id', d.policy_issue_type_id, 'control_id', d.control_id, 'ident', d.ident,
+           'issue_type_id', d.policy_issue_type_id, 'ident', d.ident,
            'reason', COALESCE(dm.comment, ''),
            'dismissed_at', COALESCE(to_char(dm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
-           'dismissed_by', COALESCE(u.name, ''),
-           'fixed_in_v1', d.current_status_id = 4) ORDER BY d.id) AS j
+           'dismissed_by', COALESCE(u.name, '')) ORDER BY d.id) AS j
   FROM dis d
   LEFT JOIN groups g ON g.id = d.group_id AND d.project_id IS NULL
-  -- who dismissed it: the latest Dismissed move made by a user. A system move
-  -- ("Re-detected while previously dismissed") has no user and is used only
-  -- when no user move exists.
+  -- who, when and why: the latest Dismissed move made by a user, and nothing
+  -- else. A system move ("Re-detected while previously dismissed") has no user
+  -- and is never read; an issue no user dismissed exports the three empty.
   LEFT JOIN LATERAL (
     SELECT m.comment, m.created_at, m.user_id FROM policy_issue_status_moves m
-    WHERE m.policy_issue_id = d.id AND m.policy_issue_status_id = 3
-    ORDER BY (m.user_id IS NOT NULL) DESC, m.created_at DESC, m.id DESC LIMIT 1
+    WHERE m.policy_issue_id = d.id AND m.policy_issue_status_id = 3 AND m.user_id IS NOT NULL
+    ORDER BY m.created_at DESC, m.id DESC LIMIT 1
   ) dm ON true
   LEFT JOIN users u ON u.id = dm.user_id
 ),
 oj AS (
   SELECT json_agg(json_build_object(
            'id', o.id, 'project_id', o.project_id, 'issue_type_id', o.policy_issue_type_id,
-           'control_id', o.control_id, 'ident', o.ident) ORDER BY o.id) AS j
+           'ident', o.ident) ORDER BY o.id) AS j
   FROM iss o WHERE o.current_status_id IN (1, 2) AND o.project_id IS NOT NULL
 ),
 sec AS (

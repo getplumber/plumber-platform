@@ -128,6 +128,11 @@ often as needed, including after v1 is gone. An issue exists in v2 only after it
 Plumber, so run `apply --apply` again as your projects come onto v2 (exit code 4 means some
 dismissals are still waiting). `./scripts/v1-dismissals.sh --help` lists the options.
 
+The export file is readable by you only. It holds your v1 configuration and, for each dismissed
+issue, what identifies it, the GitLab username of who dismissed it, when, and the reason they
+typed; never the value of a CI/CD variable. The command that reads it ships with the Plumber
+releases after v2.18.0: on an older install, update first.
+
 ## Kubernetes (Helm)
 
 ```bash
