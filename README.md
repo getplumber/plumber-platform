@@ -111,6 +111,23 @@ Every release pins both images to one version. Upgrades are sequential and addit
 migrates the database on boot); rolling back is checking out the previous release tag
 (`git checkout vX.Y.Z`) and `docker compose up -d`. Never downgrade the database by hand.
 
+### Coming from v1: carry your dismissed issues
+
+Issues you dismissed in Plumber v1 (accepted risks, false positives) can be dismissed again in v2
+without redoing it by hand. The first command reads your v1 database (read only) into a file, the
+second finds the same issues in v2 and dismisses them:
+
+```bash
+./scripts/v1-dismissals.sh export          # v1 database -> ./v1-config.json (asks where v1 is)
+./scripts/v1-dismissals.sh apply           # dry run: prints the counts, writes dismissals-report.md
+./scripts/v1-dismissals.sh apply --apply   # dismisses the matched issues in v2
+```
+
+Run the export while v1 is still running and keep the file: the second command can then be run as
+often as needed, including after v1 is gone. An issue exists in v2 only after its project has run
+Plumber, so run `apply --apply` again as your projects come onto v2 (exit code 4 means some
+dismissals are still waiting). `./scripts/v1-dismissals.sh --help` lists the options.
+
 ## Kubernetes (Helm)
 
 ```bash
