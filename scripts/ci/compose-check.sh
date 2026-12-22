@@ -70,6 +70,42 @@ for profiles in "letsencrypt,internal-db" "custom-certs,internal-db" "letsencryp
   check "traefik publishes 80 and 443 only" '[.services[] | select(.ports) | .ports[] | .published] | sort == ["443","80"]' "$J"
 done
 
+# The registry override path (README, "Private registry or mirror"): the compose files are
+# not touched, scripts/list-images.sh reads them. Its list must be what Compose resolves,
+# and its override must move every image and add no service. COMPOSE_FILE is read from the
+# project .env by a plain `docker compose`, which is how every script and a command typed by
+# hand pick the override up.
+echo "registry override"
+qualify() { sed -e 's|^docker\.io/||' -e '/\//!s|^|library/|' -e 's|^|docker.io/|' | sort -u; }
+RESOLVED=$( { docker compose --env-file "$ENV" -f compose.yml --profile '*' config --images
+              docker compose --env-file "$ENV" -f compose.local.yml config --images; } | qualify)
+if [ "$RESOLVED" = "$(scripts/list-images.sh)" ]; then
+  echo "  ok   list-images.sh lists exactly the images Compose resolves"
+else
+  echo "  FAIL list-images.sh lists exactly the images Compose resolves"; FAILED=1
+fi
+for base in compose.yml compose.local.yml; do
+  P="$TMP/project-$base"; mkdir -p "$P"
+  cp "$base" "$P/"; cp "$ENV" "$P/.env"
+  flag=""; [ "$base" = compose.local.yml ] && flag="--local"
+  # shellcheck disable=SC2086
+  scripts/list-images.sh --registry registry.example.com/mirror $flag --write-override "$P/compose.registry.yml" >/dev/null
+  BEFORE=$(cd "$P" && docker compose -f "$base" --profile '*' config --services | sort)
+  echo "COMPOSE_FILE='$base:compose.registry.yml'" >> "$P/.env"
+  IMAGES=$(cd "$P" && env -u COMPOSE_FILE docker compose --profile '*' config --images)
+  AFTER=$(cd "$P" && env -u COMPOSE_FILE docker compose --profile '*' config --services | sort)
+  if [ -n "$IMAGES" ] && ! grep -qv '^registry\.example\.com/mirror/' <<<"$IMAGES"; then
+    echo "  ok   $base: COMPOSE_FILE in .env moves every image to the registry"
+  else
+    echo "  FAIL $base: COMPOSE_FILE in .env moves every image to the registry"; echo "$IMAGES"; FAILED=1
+  fi
+  if [ "$BEFORE" = "$AFTER" ]; then
+    echo "  ok   $base: the override adds no service"
+  else
+    echo "  FAIL $base: the override adds no service"; FAILED=1
+  fi
+done
+
 if [ -f compose.local.yml ]; then
   echo "compose.local.yml"
   J=$(render compose.local.yml "")

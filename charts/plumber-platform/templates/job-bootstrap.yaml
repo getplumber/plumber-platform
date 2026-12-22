@@ -88,6 +88,12 @@ spec:
             - -root-group
             - {{ $b.rootGroup | quote }}
             {{- end }}
+            {{- if $b.skipUrlCheck }}
+            # Off by default: bootstrap asks gitlabUrl for /api/v4/version before it
+            # writes and stops unless a GitLab answers. Only for an install whose
+            # backend cannot reach GitLab yet.
+            - -skip-url-check
+            {{- end }}
           env:
             {{- include "plumber-platform.backendEnv" . | nindent 12 }}
             - name: PLUMBER_BOOTSTRAP_CLIENT_SECRET
