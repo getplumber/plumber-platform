@@ -146,6 +146,12 @@ bootstrap:
   existingSecret: ""
   existingSecretClientSecretKey: "clientSecret"
   existingSecretTokenKey: "token"
+  # -- Before it writes, plumber-bootstrap asks gitlabUrl for /api/v4/version and fails the Job
+  # (and, as a post-install hook with no retry, the release) unless a GitLab answers: a mistyped
+  # URL is caught here instead of being stored. Set to true ONLY when the backend cannot reach
+  # GitLab at install time (network opened later): it passes -skip-url-check, and a wrong URL is
+  # then stored unchecked.
+  skipUrlCheck: false
   # -- Image used to wait for the backend's /readyz before bootstrapping.
   waitImage: curlimages/curl:8.11.1
 

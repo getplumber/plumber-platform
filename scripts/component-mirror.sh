@@ -6,6 +6,9 @@
 # instance's CI/CD catalog. Safe to run again: it refreshes the copy and publishes
 # a newer version when there is one.
 #
+# Operators run ./scripts/component-update.sh instead: it creates the copy on its
+# first run and refreshes it afterwards, asks for the token, and calls this script.
+#
 # Usage:
 #   PLUMBER_COMPONENT_TOKEN=<token> ./scripts/component-mirror.sh --gitlab-url https://gitlab.example.com --group my-group
 #
@@ -46,7 +49,7 @@ DRY_RUN=false
 TIMEOUT=600
 
 usage() {
-    sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -96,6 +99,7 @@ fi
 TOKEN="${PLUMBER_COMPONENT_TOKEN:-}"
 if [ -z "$TOKEN" ]; then
     echo -e "${RED}Error:${NC} PLUMBER_COMPONENT_TOKEN is not set (export it, never pass it as an argument)."
+    echo "  Or run ./scripts/component-update.sh --gitlab-url ${GITLAB_URL} --project ${FULL_PATH}: it asks for the token."
     exit 2
 fi
 for tool in curl git; do
@@ -111,8 +115,8 @@ trap cleanup EXIT
 
 # --- tiny JSON readers: the FIRST occurrence of a key, which in GitLab's answers is the
 # top-level field (nested objects such as namespace or user come later) ---------------------
-json_str() { grep -o "\"$1\":\"[^\"]*\"" <<<"$2" | head -n 1 | sed 's/^"[^"]*":"//; s/"$//'; }
-json_num() { grep -o "\"$1\":[0-9]*" <<<"$2" | head -n 1 | sed 's/^.*://'; }
+json_str() { awk -v k="\"$1\":\"" '{ i = index($0, k); if (!i) exit; s = substr($0, i + length(k)); j = index(s, "\""); print substr(s, 1, j - 1); exit }' <<<"$2"; }
+json_num() { awk -v k="\"$1\":" '{ i = index($0, k); if (!i) exit; s = substr($0, i + length(k)); if (match(s, /^[0-9]+/)) print substr(s, 1, RLENGTH); exit }' <<<"$2"; }
 json_true() { grep -q "\"$1\":true" <<<"$2"; }
 json_false() { grep -q "\"$1\":false" <<<"$2"; }
 urlenc() { printf '%s' "$1" | sed 's|/|%2F|g; s|\.|%2E|g'; }
@@ -138,6 +142,8 @@ graphql() { # graphql <query string, already JSON-escaped>
     BODY="${out%$'\n'*}"
 }
 fail() { echo -e "${RED}!${NC} $1"; echo -e "${RED}Component NOT published.${NC}"; exit 1; }
+# What an operator runs to try again: the wrapper, which asks for the token.
+RETRY="./scripts/component-update.sh --gitlab-url ${GITLAB_URL} --project ${FULL_PATH}"
 
 echo ""
 echo -e "${BOLD}Plumber CI/CD component: ${FULL_PATH} on ${HOST}${NC}"
@@ -153,7 +159,7 @@ json_true is_admin "$BODY" && IS_ADMIN=true
 echo -e "${GREEN}✓${NC} Token accepted (${USERNAME})"
 
 api GET "/groups/$(urlenc "$GROUP")"
-[ "$HTTP_CODE" = "200" ] || fail "group '${GROUP}' not found or not visible to this token (HTTP ${HTTP_CODE})."
+[ "$HTTP_CODE" = "200" ] || fail "group '${GROUP}' not found or not visible to this token (HTTP ${HTTP_CODE}). It must be the group's full path from the root, for example parent/child."
 GROUP_ID=$(json_num id "$BODY")
 GROUP_VISIBILITY=$(json_str visibility "$BODY")
 echo -e "${GREEN}✓${NC} Group ${GROUP} (id ${GROUP_ID}, ${GROUP_VISIBILITY})"
@@ -186,7 +192,7 @@ elif [ "$HTTP_CODE" = "200" ]; then
         echo -e "${GREEN}✓${NC} Description set (required by the catalog)"
     fi
     if json_false jobs_enabled "$BODY" || grep -q '"builds_access_level":"disabled"' <<<"$BODY"; then
-        fail "CI/CD is disabled on ${FULL_PATH}; publishing needs a pipeline. Enable it in the project settings and run again."
+        fail "CI/CD is disabled on ${FULL_PATH}; publishing needs a pipeline. Enable it in the project settings, then run: ${RETRY}"
     fi
 else
     fail "cannot read ${FULL_PATH} (HTTP ${HTTP_CODE})."
@@ -204,7 +210,7 @@ echo -e "${GREEN}✓${NC} An online runner is available"
 if [ "$PUBLISH_ONLY" = false ]; then
     WORK=$(mktemp -d)
     echo "Copying ${SOURCE}..."
-    git clone --quiet --mirror "$SOURCE" "$WORK/repo" || fail "cannot clone ${SOURCE}."
+    git clone --quiet --mirror "$SOURCE" "$WORK/repo" || fail "cannot clone ${SOURCE} from this host. Open it (HTTPS), or set PLUMBER_COMPONENT_SOURCE to a git URL of a copy this host can reach, then run: ${RETRY}"
     # The token reaches git through a credential helper reading the environment: it is never on
     # the command line, never in the remote URL, never in any file.
     git -C "$WORK/repo" \
@@ -263,15 +269,15 @@ else
     case "$STATUS" in
         success) echo -e "${GREEN}✓${NC} Release pipeline succeeded" ;;
         created|pending|waiting_for_resource)
-            fail "the release pipeline was not picked up by a runner within ${TIMEOUT}s: ${PIPELINE_URL}. Check the runners, then run: PLUMBER_COMPONENT_TOKEN=... ./scripts/component-mirror.sh --gitlab-url ${GITLAB_URL} --group ${GROUP} --publish-only" ;;
+            fail "the release pipeline was not picked up by a runner within ${TIMEOUT}s: ${PIPELINE_URL}. Check the runners, then run: ${RETRY} --publish-only" ;;
         running|preparing)
-            fail "the release pipeline is still running after ${TIMEOUT}s: ${PIPELINE_URL}. When it succeeds the version is published; otherwise run again with --publish-only." ;;
+            fail "the release pipeline is still running after ${TIMEOUT}s: ${PIPELINE_URL}. When it succeeds the version is published; otherwise run: ${RETRY} --publish-only" ;;
         *)
-            fail "the release pipeline ended with status '${STATUS}': ${PIPELINE_URL}. Fix the cause (usually the runner cannot pull registry.gitlab.com/gitlab-org/release-cli), then run again with --publish-only." ;;
+            fail "the release pipeline ended with status '${STATUS}': ${PIPELINE_URL}. Fix the cause (usually the runner cannot pull registry.gitlab.com/gitlab-org/release-cli), then run: ${RETRY} --publish-only" ;;
     esac
     api GET "/projects/${PROJECT_ID}/releases/$(urlenc "$LATEST_TAG")"
     [ "$HTTP_CODE" = "200" ] || fail "the pipeline succeeded but no release exists for ${LATEST_TAG}: ${PIPELINE_URL}"
-    is_published || fail "the release exists but the catalog does not list ${LATEST_TAG} yet. Check ${PROJECT_URL} and run again with --publish-only."
+    is_published || fail "the release exists but the catalog does not list ${LATEST_TAG} yet. Check ${PROJECT_URL}, then run: ${RETRY} --publish-only"
 fi
 
 echo ""

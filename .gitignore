@@ -14,6 +14,8 @@ values_mine.yaml
 *.priv
 
 compose.custom.yml
+# written by scripts/list-images.sh --write-override
+compose.registry*.yml
 configmap.yml
 podman.yml
 

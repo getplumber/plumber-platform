@@ -96,6 +96,7 @@ jobs:
           persist-credentials: false
       - run: scripts/ci/compose-check.sh
       - run: scripts/ci/scripts-check.sh
+      - run: scripts/ci/install-check.sh
 
   actionlint:
     name: Workflow lint

@@ -1,8 +1,10 @@
 #!/bin/bash
 
-# Plumber CI/CD component update
-# Refreshes your GitLab's copy of the Plumber CI/CD component (gitlab.com/getplumber/plumber)
-# and publishes its latest version to your CI/CD catalog. Works for any Plumber install:
+# Plumber CI/CD component: create or update your copy
+# The first run CREATES the project that holds your GitLab's copy of the Plumber CI/CD
+# component (gitlab.com/getplumber/plumber); every later run refreshes it. Both publish its
+# latest version to your CI/CD catalog. This is the script to run, by hand or after a failed
+# installer step: it asks for the token. Works for any Plumber install:
 # Docker Compose, the Helm chart or anything else. It needs this scripts/ directory (it runs
 # scripts/component-mirror.sh), curl and git, nothing from a running stack.
 #
@@ -38,7 +40,7 @@ MIRROR_ARGS=()
 DRY_RUN=false
 
 usage() {
-    sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -100,7 +102,7 @@ GROUP="${PROJECT_PATH%/*}"
 NAME="${PROJECT_PATH##*/}"
 
 echo ""
-echo -e "${BOLD}Plumber CI/CD component update${NC}"
+echo -e "${BOLD}Plumber CI/CD component: create or update the copy${NC}"
 echo -e "  GitLab:   ${GITLAB_URL} ${DIM}(${GITLAB_URL_SOURCE})${NC}"
 echo -e "  Project:  ${PROJECT_PATH} ${DIM}(${PROJECT_SOURCE})${NC}"
 

@@ -119,14 +119,36 @@ if [ -d "$BACKUP_DIR/ca-certificates" ]; then
     fi
 fi
 
+# The backend applies its schema migrations when it starts. A restore that runs
+# at the same time deadlocks against them (seen on a real rollback: "deadlock
+# detected" on a DROP INDEX, and a half-restored database). So the application
+# containers are stopped for the time of the restore, and started again after.
+STOPPED_SERVICES=$(docker compose ps --status running --services 2>/dev/null | grep -E '^(backend|frontend)$' | tr '\n' ' ' || true)
+if [ -n "$STOPPED_SERVICES" ]; then
+    echo "Stopping ${STOPPED_SERVICES}for the time of the restore..."
+    # shellcheck disable=SC2086
+    if ! docker compose stop $STOPPED_SERVICES; then
+        echo "❌ Could not stop ${STOPPED_SERVICES}: stop them, then run this script again"
+        exit 1
+    fi
+fi
+
 echo "Restoring the database..."
 export PGPASSWORD="$PLUMBER_DB_PASSWORD"
-if docker run --rm --network="${PROJECT_NAME}_intranet" -v "$BACKUP_DIR":/backup -e PGPASSWORD -it postgres:"$PG_VERSION" /bin/bash -c "pg_restore -U \"$PLUMBER_DB_USER\" -h \"$PLUMBER_DB_HOST\" --if-exists -c -e -Ft -d \"$PLUMBER_DB_NAME\" /backup/db_backup.tar"; then
+if docker run --rm --network="${PROJECT_NAME}_intranet" -v "$BACKUP_DIR":/backup -e PGPASSWORD postgres:"$PG_VERSION" /bin/bash -c "pg_restore -U \"$PLUMBER_DB_USER\" -h \"$PLUMBER_DB_HOST\" --if-exists -c -e -Ft -d \"$PLUMBER_DB_NAME\" /backup/db_backup.tar"; then
 
     echo "✅ Database has been restored"
 else
     echo "❌ Error while restoring database"
+    if [ -n "$STOPPED_SERVICES" ]; then
+        echo "   ${STOPPED_SERVICES}stay stopped. Fix the cause, then run this script again."
+    fi
     exit 1
+fi
+if [ -n "$STOPPED_SERVICES" ]; then
+    echo "Starting ${STOPPED_SERVICES}again..."
+    # shellcheck disable=SC2086
+    docker compose start $STOPPED_SERVICES || echo "⚠️  Could not start ${STOPPED_SERVICES}: run 'docker compose up -d'"
 fi
 unset PGPASSWORD
 

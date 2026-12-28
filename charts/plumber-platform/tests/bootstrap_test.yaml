@@ -73,6 +73,28 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].command
           value: ["/usr/local/bin/plumber-bootstrap", "-base-url", "https://gitlab.example.com", "-client-id", "app-id", "-scope", "group", "-root-group", "my-company"]
+  # The URL check is the binary's default; the chart only ever turns it off on request.
+  - it: does not skip the GitLab URL check by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].command
+          content: -skip-url-check
+  - it: appends -skip-url-check when bootstrap.skipUrlCheck is set
+    set:
+      bootstrap.skipUrlCheck: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["/usr/local/bin/plumber-bootstrap", "-base-url", "https://gitlab.example.com", "-client-id", "app-id", "-scope", "instance", "-skip-url-check"]
+  - it: keeps -skip-url-check after the root group for a group scope
+    set:
+      bootstrap.scope: group
+      bootstrap.rootGroup: my-company
+      bootstrap.skipUrlCheck: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["/usr/local/bin/plumber-bootstrap", "-base-url", "https://gitlab.example.com", "-client-id", "app-id", "-scope", "group", "-root-group", "my-company", "-skip-url-check"]
   # plumber-bootstrap REFUSES a group scope with no token (it would store the
   # group unresolved, with nobody able to reach the settings API that would fix
   # it). The Job used to pass none, so every group-scope install rendered fine
