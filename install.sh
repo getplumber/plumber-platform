@@ -76,6 +76,14 @@ INSTALL_TMP=""
 # Helpers
 # =============================================================================
 
+# A bare host name: labels of letters, digits and hyphens joined by dots, nothing else.
+# No scheme, port, path, space or trailing dot.
+valid_host_name() {
+    local name="$1"
+    [ "${#name}" -le 253 ] || return 1
+    [[ "$name" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]
+}
+
 prompt() {
     local VARNAME="$1"
     local MESSAGE="$2"
@@ -1126,7 +1134,16 @@ if [ "$RESUME" = true ]; then
 else
     # Domain name (production only)
     if [ "$DEPLOY_TYPE" = "1" ]; then
-        prompt DOMAIN_NAME "Plumber domain name (e.g. plumber.example.com)"
+        # The answer becomes the Host() rule of both routers and the name the certificate must
+        # cover. Typed as a URL (https://..., a port, a trailing slash) it was accepted, and
+        # the proxy then answered 404 to every request with nothing on screen to say why.
+        while true; do
+            prompt DOMAIN_NAME "Plumber domain name (e.g. plumber.example.com)"
+            if valid_host_name "$DOMAIN_NAME"; then
+                break
+            fi
+            echo -e "  ${RED}✗${NC} '${DOMAIN_NAME}' is not a host name. Type the name alone, without https://, a port or a path (e.g. plumber.example.com)."
+        done
 
         # Check DNS resolution
         DNS_OK=false
