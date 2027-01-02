@@ -146,7 +146,7 @@ services:
 
   traefik-le:
     profiles: ["letsencrypt"]
-    image: traefik:3.6
+    image: traefik:3.8
     pull_policy: always
     restart: unless-stopped
     depends_on:
@@ -177,7 +177,7 @@ services:
 
   traefik-custom-certs:
     profiles: ["custom-certs"]
-    image: traefik:3.6
+    image: traefik:3.8
     pull_policy: always
     restart: unless-stopped
     depends_on:

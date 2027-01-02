@@ -218,15 +218,17 @@ hasnt "--no-ports skips the port check" "Port 3000"
 
 # --- 2. production, TLS key of another pair: stopped before `up -d`, then resumed -----------
 D="$WORK/prod"; fresh "$D"; cert "$D" plumber.example.com mismatch
-# production, domain, a URL that is not a GitLab, again, gitlab, instance scope, app id, secret,
+# production, the domain typed as a URL (refused), the domain, a URL that is not a GitLab, again, gitlab, instance scope, app id, secret,
 # custom certs, Enter (check), skip, no CA, internal db, component yes, a group that does not
 # exist, token, again, the last segment only (an existing top-level group), token, not the one
 # meant, again, the full path, token, yes
 ( cd "$D" && bash scripts/list-images.sh --registry registry.example.com --write-override >/dev/null )
 EXTRA_ENV=(COMPOSE_FILE=compose.yml:compose.registry.yml)
-run "$D" $'1\nplumber.example.com\nexample.com\ny\ngitlab.example.com\n1\napp123\ns3cret\n2\n\nskip\nn\n1\ny\nacme/nope\ntok\ny\nplatform\ntok\nn\ny\nacme/platform\ntok\ny\n'
+run "$D" $'1\nhttps://plumber.example.com:8443/\nplumber.example.com\nexample.com\ny\ngitlab.example.com\n1\napp123\ns3cret\n2\n\nskip\nn\n1\ny\nacme/nope\ntok\ny\nplatform\ntok\nn\ny\nacme/platform\ntok\ny\n'
 EXTRA_ENV=()
 echo "production: a URL that is not a GitLab, a group that is not the one meant, a mismatched TLS key"
+has "a domain typed as a URL is refused" "'https://plumber.example.com:8443/' is not a host name"
+grep -q "^DOMAIN_NAME='plumber.example.com'" "$D/.env" && ok "the bare host name is the one saved" || ko "the bare host name is the one saved"
 has "a URL that is not a GitLab is refused with what came back" "No GitLab answers at https://example.com/api/v4/version (HTTP 404, content type text/html; charset=UTF-8)."
 has "the GitLab URL is accepted" "GitLab answers at https://gitlab.example.com"
 grep -q "^GITLAB_URL='https://gitlab.example.com'" "$D/.env" && ok "the checked URL is the one saved" || ko "the checked URL is the one saved"

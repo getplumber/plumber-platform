@@ -7,7 +7,7 @@ name: "plumber-local"
 services:
 
   traefik:
-    image: traefik:3.6
+    image: traefik:3.8
     pull_policy: always
     restart: unless-stopped
     depends_on:
